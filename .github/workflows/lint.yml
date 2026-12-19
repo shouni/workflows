@@ -1,6 +1,6 @@
 # This repository's own CI. Runs actionlint over the workflows, go-ci.yml included.
-# The reasons, why the version is pinned and the pitfall when running it locally are in
-# README "Lint your own workflows with actionlint".
+# Why, and the pitfall when running it locally, are in README "Lint your own workflows with
+# actionlint"; why the version is pinned is in "Linters are pinned; govulncheck is not".
 #
 # No `paths:` filter. This check is a required status check on main, and a skipped check
 # counts as "not reported" rather than "passed", so a PR that does not touch the workflows
