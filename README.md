@@ -10,7 +10,7 @@ The repository that holds the CI shared across the fleet. It contains no Go code
 
 | Contents | Role |
 |---|---|
-| `.github/workflows/go-ci.yml` | Reusable workflow (`workflow_call`). **Called by 24 repositories** |
+| `.github/workflows/go-ci.yml` | Reusable workflow (`workflow_call`). **Called by every Go repository in the fleet** |
 | `.github/workflows/lint.yml` | Runs actionlint over the above. **This repository's own CI** |
 | README (this document) | Where each repository's `ci.yml` and `dependabot.yml` point instead of writing down their reasons |
 
@@ -20,7 +20,7 @@ The repository that holds the CI shared across the fleet. It contains no Go code
 
 **The goal is distributing fixes, not reducing duplication.** A workaround made necessary by
 the runner or an external action (see "Design decisions" below) is written in one place and
-reaches all 24 repositories. Kept per repository, the ones that have it and the ones that do
+reaches every caller. Kept per repository, the ones that have it and the ones that do
 not quietly drift apart.
 
 Per-repository differences are absorbed by inputs (see "Inputs and jobs" below).
@@ -88,25 +88,20 @@ on success.
 
 ## 🗂 Per-repository settings
 
-9 repositories need `with:`; the remaining 15 only call it. **The table below lists only the
-8 public ones.**
+Most callers need no `with:`. A caller's settings, and the reason for them, live in its own
+`ci.yml`: the `with:` block and the comment above it. They are not copied here, because a copy
+drifts. To list the callers:
 
-| Repository | Settings |
-|---|---|
-| `audio` | `fuzz-targets: "./wav#FuzzExtractAudioData ./wav#FuzzCombineToMatchesCombineWavData ./wav#FuzzCombineToDoesNotPanic"` |
-| `gcp-kit` | `fuzz-targets: "./auth/session#FuzzBuildLoginRedirectURL ./auth/session#FuzzIsSafeRelativePath ./auth/oidc#FuzzExtractBearerToken"` |
-| `genai-kit` | `coverage: true` / `fuzz-targets: ./gemini#FuzzCleanJSONResponse` / `fuzz-time: 60s` |
-| `go-notify` | `fuzz-targets: "./slack#FuzzFormatMarkdown ./slack#FuzzSplitSectionText"` / `fuzz-time: 60s` |
-| `go-review-kit` | `fuzz-targets: "./review#FuzzSanitizeJSON ./review#FuzzParseReport"` / `fuzz-time: 60s` |
-| `go-utils` | `fuzz-targets: "./jobid#FuzzSanitize ./jobid#FuzzCreatedAt"` / `fuzz-time: 60s` |
-| `go-web-reader` | `fuzz-targets: "./extract#FuzzText ./reader#FuzzResolveMediaType"` / `fuzz-time: 60s` |
-| `netarmor` | `coverage: true` / `upload-coverage: true` / `fuzz-targets: "./securenet#FuzzValidateURL ./securenet#FuzzIsSecureServiceURL ./securenet#FuzzZonedLiteral"` / `fuzz-time: 60s` |
+```bash
+gh repo list shouni --no-archived --limit 200 --json name -q '.[].name' |
+  while read -r repo; do
+    gh api "repos/shouni/$repo/contents/.github/workflows/ci.yml" -q .content 2>/dev/null |
+      base64 -d 2>/dev/null | grep -q 'workflows/go-ci.yml' && echo "$repo"
+  done
+```
 
-Each repository's `ci.yml` explains in a comment why it fuzzes those targets.
-
-Six repositories use `fuzz-time: 60s`; `gcp-kit` and `audio` use the default `20s`. **No reason
-for this difference was recorded**, so the values are kept as they are with no explanation
-attached. If you decide to align them, settle the reason first.
+`fuzz-time` is `60s` in some callers and the default `20s` in others. **No reason for this
+difference was recorded.** If you decide to align them, settle the reason first.
 
 ---
 
@@ -168,19 +163,23 @@ second attempt and never reached three.**
 
 ### Lint your own workflows with actionlint
 
-`go-ci.yml` is referenced by 24 repositories, yet **this repository alone had no checks at
-all**. The 22 public consumers are protected by required status checks while the one handing
-out the workflow was not (the 2 private ones cannot set them on the free plan).
+Every Go repository in the fleet calls `go-ci.yml`, yet **this repository alone had no checks
+at all**. The public callers are protected by required status checks while the one handing out
+the workflow was not (private repositories cannot set them on the free plan).
 
 actionlint checks the contents of `run:` too: it finds shellcheck on the runner and analyses
 the commands as a shell script. **This is the pitfall when running `actionlint` locally: where
 shellcheck is missing, the `run:` checks are skipped entirely.** It looks green and then fails
 in CI. When this was introduced, the apt step in go-ci.yml actually tripped SC2086.
 
-The version is pinned rather than `@latest`. govulncheck is better the newer it is, but a
-linter turning red the moment a new version ships is a problem (the same reason
-`golangci-lint-version` is pinned). Bumping it is manual (`go install` versions are outside
-Dependabot's scope).
+The version is pinned rather than `@latest`, for the reason in the next section. Bumping it is
+manual (`go install` versions are outside Dependabot's scope).
+
+### Linters are pinned; govulncheck is not
+
+govulncheck is better the newer it is, so it is installed at `@latest`. A linter turning red the
+moment a new version ships is a problem, so golangci-lint (`golangci-lint-version`) and
+actionlint are pinned.
 
 **A pinned linter can be broken from the Go side.** Go moves to the latest patch release with
 `check-latest: true`, but golangci-lint stays pinned. In October 2026, Go 1.27.2 moved the
@@ -199,14 +198,13 @@ alone pins them just as far.
 
 ### `.golangci.yml` is not shared
 
-**Only the version pin is shared; the configuration itself stays in each repository.** 15 of
-the 24 match, but the differences in the other 9 (7 variants) include deliberate ones. For
-example, `go-notify` adds `exhaustive` with `check: [switch, map]`, and the reason is written
-in the configuration: the code that actually distinguishes `notify.Level` values is
+**Only the version pin is shared; the configuration itself stays in each repository.** Most
+match, but the differences include deliberate ones. For example, `go-notify` adds `exhaustive`
+with `check: [switch, map]`, and the reason is written in the configuration: the code that actually distinguishes `notify.Level` values is
 `levelColors` in `slack`, which is a map, so a level added and missed there would pass through
 as an empty-string lookup, and without the check the notification would go out uncoloured.
 
-**Sharing it would remove the place where this knowledge lives.** The 15 that match are
+**Sharing it would remove the place where this knowledge lives.** The ones that match are
 simply not checked for matching; there is no separate reason they must be the same.
 
 To try a new golangci-lint in a single repository, override `golangci-lint-version`.
@@ -315,8 +313,8 @@ repository's file if you want a model.
 
 Only repositories with a `Dockerfile` need `docker`, and the test is not "is the build in CI".
 **Images are built on Cloud Build and never show up in GitHub Actions, but that is no reason
-not to track them.** A base image pinned to a version, such as `mwader/static-ffmpeg:7.1`,
-stays on that version forever if nobody bumps it. A floating tag such as `golang:1.27-alpine`
+not to track them.** A base image pinned to a version tag stays on that version forever if
+nobody bumps it. A floating tag such as `golang:1.27-alpine`
 picks up patches on rebuild, but never moves past `1.27` on its own.
 
 `FROM scratch` is outside Dependabot's scope, so writing it or not changes nothing.

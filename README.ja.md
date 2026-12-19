@@ -10,7 +10,7 @@
 
 | 中身 | 役割 |
 |---|---|
-| `.github/workflows/go-ci.yml` | 再利用可能ワークフロー（`workflow_call`）。**24 リポジトリが呼んでいる** |
+| `.github/workflows/go-ci.yml` | 再利用可能ワークフロー（`workflow_call`）。**フリートの Go リポジトリがすべて呼んでいる** |
 | `.github/workflows/lint.yml` | 上を actionlint に掛ける。**このリポジトリ自身の CI** |
 | README（この文書） | 各リポジトリの `ci.yml` と `dependabot.yml` が理由を書かずに参照する先 |
 
@@ -19,7 +19,7 @@
 ## 🚀 なぜ共有するのか (Why)
 
 **目的は重複の削減ではなく、対処の配布。** ランナーや外部アクションの都合で必要になった
-回避策（下の「設計の判断」）を 1 箇所に書けば、24 本すべてに届く。個別に持たせると、
+回避策（下の「設計の判断」）を 1 箇所に書けば、呼んでいる全リポジトリに届く。個別に持たせると、
 持っているリポジトリと持っていないリポジトリが静かに分かれる。
 
 リポジトリごとの差は入力（下の「入力とジョブ」）で吸収する。
@@ -86,23 +86,20 @@ jobs:
 
 ## 🗂 リポジトリごとの設定 (Per-repository settings)
 
-`with:` が要るのは 9 本で、残り 15 本は呼ぶだけでよい。**下表は公開リポジトリの 8 本のみ。**
+呼ぶ側の多くは `with:` を書かない。設定とその理由は、各リポジトリの `ci.yml`（`with:` の
+ブロックとその上のコメント）にある。写すとずれるので、ここには写さない。呼んでいる
+リポジトリの一覧は次で取れる。
 
-| リポジトリ | 設定 |
-|---|---|
-| `audio` | `fuzz-targets: "./wav#FuzzExtractAudioData ./wav#FuzzCombineToMatchesCombineWavData ./wav#FuzzCombineToDoesNotPanic"` |
-| `gcp-kit` | `fuzz-targets: "./auth/session#FuzzBuildLoginRedirectURL ./auth/session#FuzzIsSafeRelativePath ./auth/oidc#FuzzExtractBearerToken"` |
-| `genai-kit` | `coverage: true` / `fuzz-targets: ./gemini#FuzzCleanJSONResponse` / `fuzz-time: 60s` |
-| `go-notify` | `fuzz-targets: "./slack#FuzzFormatMarkdown ./slack#FuzzSplitSectionText"` / `fuzz-time: 60s` |
-| `go-review-kit` | `fuzz-targets: "./review#FuzzSanitizeJSON ./review#FuzzParseReport"` / `fuzz-time: 60s` |
-| `go-utils` | `fuzz-targets: "./jobid#FuzzSanitize ./jobid#FuzzCreatedAt"` / `fuzz-time: 60s` |
-| `go-web-reader` | `fuzz-targets: "./extract#FuzzText ./reader#FuzzResolveMediaType"` / `fuzz-time: 60s` |
-| `netarmor` | `coverage: true` / `upload-coverage: true` / `fuzz-targets: "./securenet#FuzzValidateURL ./securenet#FuzzIsSecureServiceURL ./securenet#FuzzZonedLiteral"` / `fuzz-time: 60s` |
+```bash
+gh repo list shouni --no-archived --limit 200 --json name -q '.[].name' |
+  while read -r repo; do
+    gh api "repos/shouni/$repo/contents/.github/workflows/ci.yml" -q .content 2>/dev/null |
+      base64 -d 2>/dev/null | grep -q 'workflows/go-ci.yml' && echo "$repo"
+  done
+```
 
-各リポジトリの `ci.yml` には、その対象を fuzz する理由がコメントで書いてある。
-
-`fuzz-time` は 6 本が `60s`、`gcp-kit` と `audio` は既定の `20s`。**この差に理由の記録は
-無い**ので、値だけ据えて説明は付けていない。揃える判断をするなら、まず理由を決めること。
+`fuzz-time` は `60s` のリポジトリと既定の `20s` のリポジトリがある。**この差に理由の記録は
+無い。** 揃える判断をするなら、まず理由を決めること。
 
 ---
 
@@ -160,25 +157,28 @@ Bearer トークン、`go-utils` のジョブ ID 検証）、黙って止まる�
 
 ### 自分のワークフローは actionlint に掛ける
 
-`go-ci.yml` は 24 本が参照するのに、**このリポジトリだけ何の検査も無いという状態**だった。
-消費側の公開リポジトリ 22 本は必須ステータスチェックで守られていて、配っている側が守られていない
-（非公開の 2 本は無料プランでは設定できない）。
+フリートの Go リポジトリはすべて `go-ci.yml` を呼ぶのに、**このリポジトリだけ何の検査も無い
+という状態**だった。呼ぶ側の公開リポジトリは必須ステータスチェックで守られていて、配っている側が
+守られていない（非公開のリポジトリは無料プランでは設定できない）。
 
 actionlint は `run:` の中身も検査する。ランナーに shellcheck が入っているのを見つけて、
 シェルスクリプトとして解析するため。**手元で `actionlint` を動かすときはここが落とし穴で、
 shellcheck が無い環境では `run:` の検査が丸ごと省略される。** 緑に見えて CI で落ちる。
 導入時に実際に go-ci.yml の apt ステップが SC2086 で引っかかった。
 
-版は `@latest` ではなく固定する。govulncheck は新しいほど良いが、リンタは新しい版が出た
-瞬間に赤くなるのが困る（`golangci-lint-version` をピンしているのと同じ理由）。上げるのは
-手作業になる（`go install` の版は Dependabot の対象外）。
+版は `@latest` ではなく固定する（理由は次の節）。上げるのは手作業になる（`go install` の版は
+Dependabot の対象外）。
+
+### リンタは固定し、govulncheck は固定しない
+
+govulncheck は新しいほど良いので `@latest` で入れる。リンタは新しい版が出た瞬間に赤くなるのが
+困るので、golangci-lint（`golangci-lint-version`）と actionlint は固定する。
 
 **ピンしたリンタは Go の側から壊れることがある。** Go は `check-latest: true` で最新の
 パッチ版に上がるが、golangci-lint は固定のまま。2026 年 10 月、Go 1.27.2 で標準ライブラリの
 export data が version 5 になり、v2.13.1（version 4 まで）は全リポジトリの Lint で
 `could not load export data` の typecheck エラーを出した（既定を v2.14.0 に上げた）。
-この形のエラーはコードではなく版の不一致なので、
-golangci-lint を上げる。
+この形のエラーはコードではなく版の不一致なので、golangci-lint を上げる。
 
 ### 外部アクションはコミット SHA で参照する
 
@@ -189,13 +189,13 @@ golangci-lint を上げる。
 
 ### `.golangci.yml` は共有しない
 
-**版のピンだけを共有し、設定そのものは各リポジトリに残す。** 24 本中 15 本が一致するが、
-残る 9 本（7 通り）の差は意図的なものを含む。たとえば `go-notify` は `exhaustive` を追加して
+**版のピンだけを共有し、設定そのものは各リポジトリに残す。** 多くは一致しているが、
+差には意図的なものを含む。たとえば `go-notify` は `exhaustive` を追加して
 `check: [switch, map]` にしてあり、理由が設定に書いてある——`notify.Level` を実際に
 扱い分けているのは `slack` の `levelColors` でこれはマップなので、種別を足したときに
 抜けても参照が空文字で素通りし、拾えないと無色の通知になる。
 
-**共通化するとこの知識の置き場所が消える。** 一致している 15 本も、一致していることが
+**共通化するとこの知識の置き場所が消える。** 一致しているものも、一致していることが
 検査されていないだけで、揃える理由が別にあるわけではない。
 
 新しい golangci-lint を 1 本だけで試したい場合は `golangci-lint-version` を上書きする。
@@ -298,7 +298,7 @@ Go のリポジトリのものを見ること。
 
 `docker` が要るのは `Dockerfile` を持つリポジトリだけで、判定は「ビルドが CI にあるか」
 ではない。**イメージのビルドは Cloud Build 側なので GitHub Actions には一切現れないが、
-それは追跡しなくていい理由にはならない。** `mwader/static-ffmpeg:7.1` のように版を固定した
+それは追跡しなくていい理由にはならない。** 版のタグで固定した
 ベースイメージは、誰も上げなければ永久にその版のままになる。`golang:1.27-alpine` のような
 浮動タグは再ビルドでパッチを拾えるが、`1.27` から先へは自分では動かない。
 
